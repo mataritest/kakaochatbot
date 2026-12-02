@@ -5,6 +5,11 @@ import {createBot} from './core.mjs';
 const data=JSON.parse(await fs.readFile(new URL('./content.json',import.meta.url),'utf8'));
 const bot=createBot(data);
 const ask=t=>bot.handle({userRequest:{utterance:t}});
+test('bottom list block invocations route without an utterance',()=>{
+ const menus={'아가애봄의 다짐':'A-02','진료 상담 문의':'B-01','진료시간 안내':'C-01','의료진 소개':'A-03','오시는 길':'C-03','임신 사전건강관리 지원':'G-01','시험관아기 진행과정':'E-01','인공수정 진행과정':'F-01'};
+ for(const [name,id] of Object.entries(menus))assert.equal(bot.handle({userRequest:{utterance:'',block:{name}}}).id,id,name);
+ assert.equal(bot.handle({userRequest:{utterance:'출혈이 심해요',block:{name:'시험관아기 진행과정'}}}).id,'S-05');
+});
 test('patient questions and both doctor routes',()=>{
  assert.equal(bot.handle({userRequest:{utterance:'웰컴',block:{name:'웰컴 블록'}}}).id,'S-01');
  assert.equal(bot.handle({userRequest:{utterance:'출혈이 심해요',block:{name:'웰컴 블록'}}}).id,'S-05');

@@ -57,6 +57,11 @@ function createBot(data, config = {}) {
     let id = requestedId ?? payload.action?.clientExtra?.targetBlock;
     if(id && byId.has(id)) return {id:byId.get(id).enabled?id:'H-01',reason:'button'};
     if(payload.userRequest?.block?.name==='웰컴 블록') return {id:'S-01',reason:'welcome-block'};
+    // Kakao bottom list buttons invoke a block without an utterance.
+    // Dedicated menu blocks use a known title so they share the same authored answers.
+    const menuName=payload.userRequest?.block?.name;
+    const menuId=({'아가애봄의 다짐':'A-02','진료 상담 문의':'B-01','진료시간 안내':'C-01','의료진 소개':'A-03','오시는 길':'C-03','임신 사전건강관리 지원':'G-01','시험관아기 진행과정':'E-01','인공수정 진행과정':'F-01'})[menuName];
+    if(!raw.trim()&&menuId) return {id:byId.get(menuId).enabled?menuId:'H-01',reason:'menu-block'};
     const mapped = Object.entries(config.blockIds??{}).find(([,v])=>v===payload.userRequest?.block?.id);
     if(mapped && mapped[0]!=='S-03') return {id:byId.get(mapped[0])?.enabled?mapped[0]:'H-01',reason:'mapped-block'};
     const n=norm(raw);
