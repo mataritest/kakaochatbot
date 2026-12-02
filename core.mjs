@@ -3,7 +3,7 @@ export function createBot(data, config = {}) {
   const byId = new Map(data.blocks.map(b => [b.id,b]));
   const norm = s => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
   const exact = new Map();
-  for (const b of data.blocks) for (const a of [b.title,...b.aliases]) if(a) exact.set(norm(a),b.id);
+  for (const b of data.blocks) if(b.kind!=='legacy') for (const a of [b.title,...b.aliases]) if(a) exact.set(norm(a),b.id);
   for (const b of data.blocks) for (const a of [...b.links,...b.items]) if(a.target) exact.set(norm(a.label),a.target);
   const sensitive = /\b\d{6}\s*[-–]?\s*[1-8]\d{6}\b|(?:\d[ -]?){13,19}|01[016789][ -]?\d{3,4}[ -]?\d{4}|(?:이름|성함)\s*[:：]\s*\S+/.source;
   function guard(raw,payload) {
@@ -27,7 +27,7 @@ export function createBot(data, config = {}) {
     // Kakao bottom list buttons invoke a block without an utterance.
     // Dedicated menu blocks use a known title so they share the same authored answers.
     const menuName=payload.userRequest?.block?.name;
-    const menuId=({'아가애봄의 다짐':'A-02','진료 상담 문의':'B-01','진료시간 안내':'C-01','의료진 소개':'A-03','오시는 길':'C-03','임신 사전건강관리 지원':'G-01','시험관아기 진행과정':'E-01','인공수정 진행과정':'F-01'})[menuName];
+    const menuId=({'아가애봄의 다짐':'L-01','진료 상담 문의':'L-02','진료시간 안내':'L-03','의료진 소개':'L-04','오시는 길':'L-05','임신 사전건강관리 지원':'L-06','시험관아기 진행과정':'L-07','인공수정 진행과정':'L-08','챗봇 상담':'S-02'})[menuName];
     if(!raw.trim()&&menuId) return {id:byId.get(menuId).enabled?menuId:'H-01',reason:'menu-block'};
     const mapped = Object.entries(config.blockIds??{}).find(([,v])=>v===payload.userRequest?.block?.id);
     if(mapped && mapped[0]!=='S-03') return {id:byId.get(mapped[0])?.enabled?mapped[0]:'H-01',reason:'mapped-block'};
@@ -68,6 +68,14 @@ export function createBot(data, config = {}) {
   function response(id) {
     const b=byId.get(id)??byId.get('S-03');
     const outputs=[];
+    // Preserve the channel's original menu text, image and external link verbatim.
+    // Keep the consultation entry outside those original messages.
+    if(b.kind==='legacy') {
+      if(b.legacyImageUrl) outputs.push({simpleImage:{imageUrl:b.legacyImageUrl,altText:b.title}});
+      if(b.text) outputs.push({simpleText:{text:b.text}});
+      if(b.legacyLink) outputs.push({textCard:{title:'바로가기',buttons:[action(b.legacyLink)],buttonLayout:'vertical'}});
+      return {version:'2.0',template:{outputs,quickReplies:[action({label:'챗봇 상담',target:'S-02'},true)]}};
+    }
     const imageUrl=b.asset?new URL(b.asset,data.meta.assetBaseUrl).href:null;
     const consumed=new Set();
     if(b.kind==='list') {
