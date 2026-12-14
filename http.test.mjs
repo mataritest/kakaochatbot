@@ -1,6 +1,9 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
+import {createTalkTalkHandover} from './talktalk.mjs';
 process.env.PORT='0';process.env.SKILL_TOKEN='test-only-secret-at-least-24-characters';process.env.KEEP_ALIVE_ENABLED='false';
+process.env.TALKTALK_WEBHOOK_TOKEN = 'fake-token-for-local-http-tests-only';
+delete process.env.TALKTALK_AUTHORIZATION;
 const {server}=await import('./server.mjs');
 if(!server.listening)await new Promise(r=>server.once('listening',r));
 const base=`http://127.0.0.1:${server.address().port}`;
@@ -24,4 +27,58 @@ test('skill HTTP endpoint, authentication, malformed bodies and no cache',async(
  assert.equal((await fetch(base+'/content.json')).status,404);
  assert.equal((await fetch(base+'/.env')).status,404);
  const p=await fetch(base+'/');assert.equal(p.status,200);assert.match(await p.text(),/아가애봄/);
+});
+
+test('TalkTalk keeps the shared routing and returns TalkTalk buttons and replies', async () => {
+ const endpoint = '/talktalk/' + process.env.TALKTALK_WEBHOOK_TOKEN;
+ const post = (body, path = endpoint) => fetch(base + path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+ });
+ assert.equal((await post({event: 'open'}, '/talktalk/wrong')).status, 404);
+ const welcome = (await (await post({event: 'open'})).json()).compositeContent.compositeList[0];
+ const menuLink = welcome.buttonList.find(button => button.data.title === '챗봇 메뉴');
+ assert.equal(menuLink.data.code, 'S-02');
+ const menu = (await (await post({event: 'send', textContent: {
+  text: menuLink.data.title, code: menuLink.data.code,
+ }})).json()).compositeContent.compositeList[0];
+ assert.ok(menu.buttonList.some(button => button.data.title === '검사 안내'));
+ const reservation = (await (await post({event: 'send', textContent: {
+  text: '예약 안내', code: 'H-01',
+ }})).json()).compositeContent.compositeList[0];
+ assert.ok(reservation.buttonList.some(button => button.type === 'LINK' &&
+  button.data.url.startsWith('https://m.booking.naver.com/')));
+ const consultation = (await (await post({event: 'send', textContent: {
+  text: '상담원·원장님 상담', code: 'B-07',
+ }})).json()).compositeContent.compositeList[0];
+ assert.doesNotMatch(JSON.stringify(consultation), /카카오|talk\.naver\.com\/WFMOB5L/i);
+ const attachments = (await (await post({event: 'send', imageContent: {imageUrl: 'https://example.com/local-test.png'},
+  textContent: {text: '예약 안내', code: 'H-01'},
+ })).json()).compositeContent.compositeList[0];
+ assert.match(attachments.description, /개인정보|검사자료/);
+ assert.equal(await (await post({event: 'send', standby: true, textContent: {text: '예약'}})).text(), '');
+ assert.equal(await (await post({event: 'open', options: {inflow: 'list'}})).text(), '');
+ const fallback = await (await post({event: 'send', textContent: {
+  text: '상담원 연결', code: 'talktalk:operator',
+ }})).json();
+ assert.match(fallback.textContent.text, /051-336-0055/);
+});
+
+test('TalkTalk hands over through the configured partner and handles API failure', async () => {
+ let calls = 0;
+ const passToOperator = createTalkTalkHandover('test-key', 'test-partner', async (url, options) => {
+  calls++;
+  assert.equal(url, 'https://gw.talk.naver.com/chatbot/v1/event');
+  assert.equal(options.headers.Authorization, 'test-key');
+  assert.deepEqual(JSON.parse(options.body), {
+   event: 'handover', user: 'fake-user', partner: 'test-partner',
+   options: {control: 'passThread', targetId: 1},
+  });
+  return new Response(JSON.stringify({success: calls === 1}));
+ });
+ assert.equal(await passToOperator('fake-user', 'other-partner'), false);
+ assert.equal(await passToOperator('fake-user'), true);
+ assert.equal(await passToOperator('fake-user', 'test-partner'), false);
+ assert.equal(calls, 2);
 });
