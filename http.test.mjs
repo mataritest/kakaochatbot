@@ -1,6 +1,8 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {createTalkTalkHandover} from './talktalk.mjs';
+import {readFile} from 'node:fs/promises';
+import {createBot} from './core.mjs';
+import {createTalkTalkHandler, createTalkTalkHandover} from './talktalk.mjs';
 process.env.PORT='0';process.env.SKILL_TOKEN='test-only-secret-at-least-24-characters';process.env.KEEP_ALIVE_ENABLED='false';
 process.env.TALKTALK_WEBHOOK_TOKEN = 'fake-token-for-local-http-tests-only';
 delete process.env.TALKTALK_AUTHORIZATION;
@@ -40,6 +42,7 @@ test('TalkTalk keeps the shared routing and returns TalkTalk buttons and replies
  const welcome = (await (await post({event: 'open'})).json()).compositeContent.compositeList[0];
  const menuLink = welcome.buttonList.find(button => button.data.title === '챗봇 메뉴');
  assert.equal(menuLink.data.code, 'S-02');
+ assert.deepEqual(welcome.buttonList.map(button => button.data.title), ['챗봇 메뉴', '원장님 상담']);
  const menu = (await (await post({event: 'send', textContent: {
   text: menuLink.data.title, code: menuLink.data.code,
  }})).json()).compositeContent.compositeList[0];
@@ -49,10 +52,10 @@ test('TalkTalk keeps the shared routing and returns TalkTalk buttons and replies
  }})).json()).compositeContent.compositeList[0];
  assert.ok(reservation.buttonList.some(button => button.type === 'LINK' &&
   button.data.url.startsWith('https://m.booking.naver.com/')));
- const consultation = (await (await post({event: 'send', textContent: {
-  text: '상담원·원장님 상담', code: 'B-07',
- }})).json()).compositeContent.compositeList[0];
- assert.doesNotMatch(JSON.stringify(consultation), /카카오|talk\.naver\.com\/WFMOB5L/i);
+ for (const card of [menu, reservation]) {
+  assert.ok(card.buttonList.some(button => button.data.title === '원장님 상담'));
+  assert.doesNotMatch(JSON.stringify(card), /상담원/);
+ }
  const attachments = (await (await post({event: 'send', imageContent: {imageUrl: 'https://example.com/local-test.png'},
   textContent: {text: '예약 안내', code: 'H-01'},
  })).json()).compositeContent.compositeList[0];
@@ -63,6 +66,39 @@ test('TalkTalk keeps the shared routing and returns TalkTalk buttons and replies
   text: '상담원 연결', code: 'talktalk:operator',
  }})).json();
  assert.match(fallback.textContent.text, /051-336-0055/);
+ assert.doesNotMatch(fallback.textContent.text, /상담원/);
+});
+
+test('TalkTalk doctor consultation goes straight to the inbox, including old buttons', async () => {
+ const data = JSON.parse(await readFile(new URL('./content.json', import.meta.url), 'utf8'));
+ const bot = createBot(data);
+ const calls = [];
+ const handle = createTalkTalkHandler(bot, data.meta, async (user, partner) => {
+  calls.push([user, partner]);
+  return true;
+ });
+ const send = (textContent, extras = {}) => handle({
+  event: 'send', user: 'test-user', partner: 'test-partner', textContent, ...extras,
+ });
+
+ for (const trigger of [
+  {text: '원장님 상담', code: 'B-07'},
+  {text: '원장님 상담'},
+  {text: '상담원 연결', code: 'talktalk:operator'},
+ ]) {
+  const reply = await send(trigger);
+  assert.match(reply.textContent.text, /이 톡톡 채팅방에 남겨주세요\. 원장님이 확인 후 답변드립니다/);
+  assert.match(reply.textContent.text, /051-336-0055/);
+  assert.doesNotMatch(JSON.stringify(reply), /상담원/);
+ }
+ assert.deepEqual(calls, Array(3).fill(['test-user', 'test-partner']));
+ assert.equal(await send({text: '원장님 상담', code: 'B-07'}, {standby: true}), null);
+ const protectedReply = await send({text: '원장님 상담', code: 'B-07'}, {imageContent: {}});
+ assert.match(protectedReply.compositeContent.compositeList[0].title, /개인정보/);
+ assert.equal(calls.length, 3);
+
+ const kakao = bot.handle({}, 'S-01').response;
+ assert.match(JSON.stringify(kakao), /상담원·원장님 상담/);
 });
 
 test('TalkTalk hands over through the configured partner and handles API failure', async () => {

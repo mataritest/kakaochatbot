@@ -1,5 +1,6 @@
-const operatorCode = 'talktalk:operator';
-const consultationBlocks = new Set(['B-07', 'B-08', 'B-09', 'L-02']);
+const doctorConsultationId = 'B-07';
+const consultationBlocks = new Set([doctorConsultationId, 'B-08', 'B-09', 'L-02']);
+const legacyOperatorCode = 'talktalk:operator';
 
 function textButton(title, code) {
   return { type: 'TEXT', data: { title: title.slice(0, 18), code } };
@@ -16,13 +17,16 @@ function formatBlock(block, meta) {
   if (phones.length) description = [description, phones.join('\n')].filter(Boolean).join('\n\n');
 
   const buttonList = actions.filter(action => !action.phone).map(action => {
+    if (action.operator || consultationBlocks.has(action.target)) {
+      return textButton('원장님 상담', doctorConsultationId);
+    }
     if (action.url) {
       return {
         type: 'LINK',
         data: { title: action.label.slice(0, 18), url: action.url, mobileUrl: action.url },
       };
     }
-    return textButton(action.label, action.operator ? operatorCode : action.target);
+    return textButton(action.label, action.target);
   });
 
   const card = { title };
@@ -56,29 +60,17 @@ export function createTalkTalkHandler(bot, meta, passToOperator) {
       userRequest: { utterance, params: { media: hasAttachment } },
     }, requestedId);
 
-    if (selected.reason !== 'safety' && code === operatorCode) {
+    if (selected.reason !== 'safety' && (consultationBlocks.has(selected.id) || code === legacyOperatorCode)) {
       const passed = await passToOperator(payload.user, payload.partner);
       return textReply(passed
-        ? '상담원에게 대화를 전달했어요. 담당자가 확인 후 안내드리겠습니다.'
-        : `상담원 연결을 완료하지 못했어요. 병원 전화 ${meta.phone}로 문의해 주세요.`);
-    }
-    if (consultationBlocks.has(selected.id)) {
-      return formatBlock({
-        title: '톡톡 상담원 연결',
-        text: '이 톡톡 대화에서 상담원에게 문의하실 수 있어요. 담당자가 확인 후 안내드립니다. 검사 결과지나 처방전 등 민감한 정보는 보내지 말아 주세요.',
-        items: [],
-        links: [
-          { label: '상담원 연결', operator: true },
-          { label: '병원 전화', phone: meta.phone },
-          { label: '챗봇 메뉴', target: 'S-02' },
-        ],
-      }, meta);
+        ? `문의 내용을 이 톡톡 채팅방에 남겨주세요. 원장님이 확인 후 답변드립니다.\n\n주민등록번호, 검사 결과지, 처방전 사진 등 민감한 정보는 보내지 말아 주세요. 전화 문의는 ${meta.phone}로 연락해 주세요.`
+        : `지금은 톡톡에서 원장님 상담 요청을 받기 어려워요. 병원 전화 ${meta.phone}로 문의해 주세요.`);
     }
     if (selected.id === 'A-03') {
       const doctors = bot.byId.get('A-03');
       return formatBlock({
         ...doctors,
-        text: '의료진 소개는 아가애봄여성의원 홈페이지에서 확인하실 수 있어요. 진료 상담은 담당자가 확인 후 안내드립니다.',
+        text: '의료진 소개는 아가애봄여성의원 홈페이지에서 확인하실 수 있어요. 톡톡 문의는 아래 ‘원장님 상담’을 이용해 주세요.',
       }, meta);
     }
     const blockId = selected.id === 'L-03' ? 'C-01' : selected.id;
